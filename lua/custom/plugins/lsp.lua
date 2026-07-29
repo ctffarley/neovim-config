@@ -2,8 +2,8 @@ return { -- LSP Configuration & Plugins
   'neovim/nvim-lspconfig',
   dependencies = {
     -- Automatically install LSPs and related tools to stdpath for neovim
-    'williamboman/mason.nvim',
-    'williamboman/mason-lspconfig.nvim',
+    'mason-org/mason.nvim',
+    'mason-org/mason-lspconfig.nvim',
     'WhoIsSethDaniel/mason-tool-installer.nvim',
 
     -- Useful status updates for LSP.
@@ -153,11 +153,9 @@ return { -- LSP Configuration & Plugins
     --  - capabilities (table): Override fields in capabilities. Can be used to disable certain LSP features.
     --  - settings (table): Override the default settings passed when initializing the server.
     --        For example, to see the options for `lua_ls`, you could go to: https://luals.github.io/wiki/settings/
-    local util = require 'lspconfig.util'
     local servers = {
       -- clangd = {},
       gopls = {
-        root_dir = util.root_pattern('go.work', 'go.mod', '.git'),
         settings = {
           gopls = {
             completeUnimported = true,
@@ -168,19 +166,24 @@ return { -- LSP Configuration & Plugins
       ruff = {},
       basedpyright = {
         settings = {
-          typeCheckingMode = 'off',
+          basedpyright = {
+            analysis = {
+              typeCheckingMode = 'off',
+            },
+          },
         },
       },
-      -- pyright = {},
-      -- rust_analyzer = {},
-      -- ... etc. See `:help lspconfig-all` for a list of all the pre-configured LSPs
-      --
-      -- Some languages (like typescript) have entire language plugins that can be useful:
-      --    https://github.com/pmizio/typescript-tools.nvim
-      --
-      -- But for many setups, the LSP (`tsserver`) will work just fine
-      -- tsserver = {},
-      --
+      helm_ls = {
+        root_markers = { 'Chart.yaml' },
+        settings = {
+          ['helm-ls'] = {
+            yamlls = {
+              enabled = true,
+              path = vim.fn.stdpath 'data' .. '/mason/bin/yaml-language-server',
+            },
+          },
+        },
+      },
 
       lua_ls = {
         -- cmd = {...},
@@ -223,21 +226,28 @@ return { -- LSP Configuration & Plugins
     local ensure_installed = vim.tbl_keys(servers or {})
     vim.list_extend(ensure_installed, {
       'stylua', -- Used to format lua code
+      'yaml-language-server',
     })
     require('mason-tool-installer').setup { ensure_installed = ensure_installed }
 
+    -- Extra capabilities for every server, on top of Neovim's defaults.
+    vim.lsp.config('*', {
+      capabilities = vim.tbl_deep_extend('force', {}, capabilities, require('blink.cmp').get_lsp_capabilities()),
+    })
+
+    -- Layer the overrides above onto nvim-lspconfig's shipped config for each
+    -- server. Anything not mentioned keeps the upstream default.
+    for server, config in pairs(servers) do
+      vim.lsp.config(server, config)
+    end
+
+    -- mason-lspconfig then enables every mason-installed server via
+    -- `vim.lsp.enable()`, picking up the configs registered above.
     require('mason-lspconfig').setup {
-      handlers = {
-        function(server_name)
-          local server = servers[server_name] or {}
-          -- This handles overriding only values explicitly passed
-          -- by the server configuration above. Useful when disabling
-          -- certain features of an LSP (for example, turning off formatting for tsserver)
-          server.capabilities =
-            vim.tbl_deep_extend('force', {}, capabilities, require('blink.cmp').get_lsp_capabilities(server.capabilities), server.capabilities or {})
-          require('lspconfig')[server_name].setup(server)
-        end,
-      },
+      -- yaml-language-server is installed only so helm-ls can spawn its own
+      -- instance for chart templates; excluded here so it does not also attach
+      -- standalone to every YAML buffer.
+      automatic_enable = { exclude = { 'yamlls' } },
     }
   end,
 }
